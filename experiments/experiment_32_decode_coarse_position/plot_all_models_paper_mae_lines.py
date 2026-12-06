@@ -48,6 +48,7 @@ MODEL_ORDER = (
 )
 
 DEFAULT_Y_TICKS = [3.0, 6.0]
+CLIP_CENTER_SEC = 15.0
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
@@ -72,7 +73,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--predictions-name",
         default=CLASS_CV_PREDICTIONS_NAME,
-        help="Predictions CSV filename used to compute error bands.",
+        help="Predictions CSV filename used to compute baselines and error bands.",
     )
     parser.add_argument(
         "--output-dir",
@@ -105,7 +106,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--all-classes-predictions-name",
         default=PREDICTIONS_NAME,
-        help="Non-class-CV predictions CSV filename used to compute error bands.",
+        help="Non-class-CV predictions CSV filename used to compute baselines and error bands.",
     )
     parser.add_argument(
         "--all-classes-output-stem",
@@ -235,39 +236,36 @@ def read_metrics(model_slug: str, path: Path, regressor: str) -> pd.DataFrame:
     return frame
 
 
-def read_error_bars(model_slug: str, path: Path, error_stat: str) -> pd.DataFrame:
-    if error_stat == "none":
-        return pd.DataFrame(
-            columns=["model_slug", "condition", "layer_slot", "mae_error"]
-        )
-
-    frame = pd.read_csv(path)
-    required = {"condition", "layer_slot", "absolute_error_sec"}
+def read_prediction_stats(model_slug: str, path: Path, error_stat: str) -> pd.DataFrame:
+    required = {"condition", "layer_slot", "actual_midpoint_sec"}
+    if error_stat != "none":
+        required.add("absolute_error_sec")
+    frame = pd.read_csv(path, usecols=lambda column: column in required)
     missing = required - set(frame.columns)
     if missing:
         raise ValueError(f"{path} is missing columns: {sorted(missing)}")
 
     frame = frame[frame["condition"].isin(CONDITIONS)].copy()
     frame["layer_slot"] = pd.to_numeric(frame["layer_slot"], errors="coerce")
-    frame["absolute_error_sec"] = pd.to_numeric(
-        frame["absolute_error_sec"], errors="coerce"
-    )
-    frame = frame.dropna(subset=["condition", "layer_slot", "absolute_error_sec"])
-    grouped = (
-        frame.groupby(["condition", "layer_slot"])["absolute_error_sec"]
-        .agg(["std", "count"])
-        .reset_index()
-    )
-    if error_stat == "std":
-        grouped["mae_error"] = grouped["std"]
-    else:
-        sem = grouped["std"] / grouped["count"].pow(0.5)
-        grouped["mae_error"] = 1.96 * sem if error_stat == "ci95" else sem
+    actual = pd.to_numeric(frame["actual_midpoint_sec"], errors="coerce")
+    frame["center_mae"] = (actual - CLIP_CENTER_SEC).abs()
+    if error_stat != "none":
+        frame["absolute_error_sec"] = pd.to_numeric(frame["absolute_error_sec"], errors="coerce")
+    groups = frame.groupby(["condition", "layer_slot"])
+    grouped = groups["center_mae"].mean().to_frame()
+    if error_stat != "none":
+        errors = groups["absolute_error_sec"].agg(["std", "count"])
+        if error_stat == "std":
+            grouped["mae_error"] = errors["std"]
+        else:
+            sem = errors["std"] / errors["count"].pow(0.5)
+            grouped["mae_error"] = 1.96 * sem if error_stat == "ci95" else sem
+    grouped = grouped.reset_index()
     grouped["model_slug"] = model_slug
     grouped["layer_slot"] = grouped["layer_slot"].astype(int)
     grouped = grouped[grouped["layer_slot"] > 0].copy()
     grouped["layer"] = grouped["layer_slot"] - 1
-    return grouped[["model_slug", "condition", "layer_slot", "layer", "mae_error"]]
+    return grouped
 
 
 def set_paper_style() -> None:
@@ -363,6 +361,21 @@ def plot_lines_wide(
                     linewidth=0,
                 )
 
+        baseline = (
+            model_frame.loc[model_frame["condition"].isin(CONDITIONS[:2])]
+            .groupby("condition")["center_mae"]
+            .first()
+        )
+        if baseline.count() == 2:
+            ax.axhline(
+                baseline.mean(),
+                color="#555555",
+                alpha=0.55,
+                linestyle="--",
+                linewidth=0.8,
+                label="predict center baseline",
+            )
+
         for slot in guide_slots(slots, tick_step):
             ax.axvline(slot, color="#d0d0d0", linewidth=0.35, zorder=0)
         ax.set_title(model_label(model_slug), pad=2.0)
@@ -384,7 +397,7 @@ def plot_lines_wide(
         handles,
         labels,
         loc="lower center",
-        ncol=3,
+        ncol=len(labels),
         frameon=False,
         handlelength=1.5,
         columnspacing=0.9,
@@ -428,17 +441,15 @@ def load_plot_metrics(
         for model_slug, path, _ in metrics_paths
     ]
     metrics = pd.concat(frames, ignore_index=True)
-    error_frames = [
-        read_error_bars(model_slug, path, error_stat)
+    prediction_stats = [
+        read_prediction_stats(model_slug, path, error_stat)
         for model_slug, _, path in metrics_paths
     ]
-    errors = pd.concat(error_frames, ignore_index=True)
-    if not errors.empty:
-        metrics = metrics.merge(
-            errors,
-            on=["model_slug", "condition", "layer_slot", "layer"],
-            how="left",
-        )
+    metrics = metrics.merge(
+        pd.concat(prediction_stats, ignore_index=True),
+        on=["model_slug", "condition", "layer_slot", "layer"],
+        how="left",
+    )
     return metrics, [model_slug for model_slug, _, _ in metrics_paths]
 
 
