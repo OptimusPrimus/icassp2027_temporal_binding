@@ -1,7 +1,7 @@
 # On Temporal Binding in Large Audio-Language Models
 
 > [!NOTE]
-> **Updates on November 8, 2026:**
+> **Updates on December 8, 2026:**
 >
 > We thank the reviewers for their feedback and we have made the following changes in this repository:
 >
