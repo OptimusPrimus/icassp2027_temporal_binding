@@ -24,6 +24,7 @@ EXPERIMENT_DIR = Path(__file__).resolve().parent
 DEFAULT_INPUT_DIR = EXPERIMENT_DIR / "outputs" / "aligned"
 DEFAULT_OUTPUT_DIR = EXPERIMENT_DIR / "plots" / "paper"
 DEFAULT_STATS_DIR = EXPERIMENT_DIR / "outputs" / "paper"
+DEFAULT_OUTPUT_STEM = "relative_temporal_id_endpoint_steering_onset_shift"
 REQUIRED_COLUMNS = {
     "predicted_onset_sec_baseline",
     "predicted_onset_sec_intervention",
@@ -113,7 +114,15 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--output-dir", type=Path, default=DEFAULT_OUTPUT_DIR)
     parser.add_argument(
         "--output-stem",
-        default="relative_temporal_id_endpoint_steering_onset_shift",
+        default=None,
+    )
+    parser.add_argument(
+        "--control",
+        type=int,
+        nargs="?",
+        const=0,
+        metavar="SEED",
+        help="Include random-direction control results. Omit SEED to use seed 0.",
     )
     parser.add_argument(
         "--stats-name",
@@ -148,11 +157,13 @@ def parse_args() -> argparse.Namespace:
     return parser.parse_args()
 
 
-def default_aligned_csv(input_dir: Path, panel: ModelPanel, endpoint: str) -> Path:
+def default_aligned_csv(
+    input_dir: Path, panel: ModelPanel, endpoint: str, suffix: str = ""
+) -> Path:
     filename = (
         f"{panel.filename_prefix}_real_desed_onset_all_dur2p5-5p5s_n1000"
         f"_relative_temporal_id_{endpoint}_layer{panel.layer}"
-        f"_alpha{panel.alpha_label}_bin2p5s_aligned.csv"
+        f"_alpha{panel.alpha_label}_bin2p5s_aligned{suffix}.csv"
     )
     return input_dir / panel.model_slug / filename
 
@@ -162,11 +173,13 @@ def aligned_csv_for(
     endpoint: str,
     input_dir: Path,
     overrides: dict[tuple[str, str], Path],
+    suffix: str = "",
 ) -> Path:
     return overrides.get((panel.key, endpoint)) or default_aligned_csv(
         input_dir,
         panel,
         endpoint,
+        suffix,
     )
 
 
@@ -272,6 +285,7 @@ def plot_endpoint_steering(
     fig_width: float,
     fig_height: float,
     show_fliers: bool,
+    control_values: list[list[np.ndarray]] | None = None,
 ) -> None:
     set_paper_style()
     fig, axes = plt.subplots(
@@ -284,19 +298,32 @@ def plot_endpoint_steering(
     axes = np.atleast_1d(axes)
     y_min, y_max = shared_ylim(panel_values)
 
+    positions = [1, 2, 4, 5]
     labels = ["E", "L", "E", "L"]
     colors = ["#f59e0b", "#f59e0b", "#60a5fa", "#60a5fa"]
     edge_colors = ["#b45309", "#b45309", "#1d4ed8", "#1d4ed8"]
+    box_positions = positions
+    box_width = 0.58
+    if control_values is not None:
+        positions = [0.8, 2.2, 3.8, 5.2]
+        box_positions = [position - 0.18 for position in positions] + [
+            position + 0.18 for position in positions
+        ]
+        box_width = 0.34
+        colors += ["#b0b0b0"] * len(positions)
+        edge_colors += ["#666666"] * len(positions)
 
-    for ax, panel, data in zip(axes, panels, panel_values):
+    for index, (ax, panel, data) in enumerate(zip(axes, panels, panel_values)):
+        if control_values is not None:
+            data = data + control_values[index]
         box = ax.boxplot(
             data,
-            positions=[1, 2, 4, 5],
-            widths=0.58,
+            positions=box_positions,
+            widths=box_width,
             patch_artist=True,
             showmeans=True,
             showfliers=show_fliers,
-            tick_labels=labels,
+            manage_ticks=False,
             medianprops={"color": "#111111", "linewidth": 0.75},
             whiskerprops={"color": "#334155", "linewidth": 0.6},
             capprops={"color": "#334155", "linewidth": 0.6},
@@ -328,6 +355,7 @@ def plot_endpoint_steering(
         ax.axhline(0.0, color="#111111", linewidth=0.6, linestyle="--", zorder=0)
         ax.axvline(3.0, color="#94a3b8", linewidth=0.45, alpha=0.65, zorder=0)
         ax.set_title(f"{panel.label} L{panel.layer}", pad=2.0)
+        ax.set_xticks(positions, labels)
         ax.set_xlim(0.3, 5.7)
         ax.set_ylim(y_min, y_max)
         ax.grid(axis="y", linewidth=0.25, alpha=0.25)
@@ -347,7 +375,8 @@ def plot_endpoint_steering(
             va="top",
         )
 
-    axes[0].set_ylabel("Shift toward target (s)", labelpad=1.5)
+    ylabel = "Endpoint-signed shift (s)" if control_values is not None else "Shift toward target (s)"
+    axes[0].set_ylabel(ylabel, labelpad=1.5)
 
     output_dir.mkdir(parents=True, exist_ok=True)
     for fmt in formats:
@@ -369,6 +398,10 @@ def write_stats(path: Path, rows: list[dict[str, object]]) -> None:
 
 def main() -> None:
     args = parse_args()
+    suffix = ""
+    if args.control is not None:
+        suffix = "_control" if args.control == 0 else f"_seed{args.control}_control"
+    output_stem = args.output_stem if args.output_stem is not None else DEFAULT_OUTPUT_STEM + suffix
     overrides = parse_keyed_paths(args.input_csv)
     valid_keys = {
         (panel.key, endpoint)
@@ -384,7 +417,7 @@ def main() -> None:
     for panel in MODEL_PANELS:
         panel_data: dict[str, dict[str, np.ndarray]] = {}
         for endpoint in ENDPOINTS:
-            path = aligned_csv_for(panel, endpoint, args.input_dir, overrides)
+            path = aligned_csv_for(panel, endpoint, args.input_dir, overrides, suffix)
             if not path.exists():
                 raise FileNotFoundError(
                     f"No aligned CSV found for {panel.label} {endpoint}: {path}. "
@@ -434,7 +467,20 @@ def main() -> None:
             panel_data["backward"]["L"],
         ])
 
-    stats_name = args.stats_name or f"{args.output_stem}_per_box_stats.csv"
+    control_values = None
+    if args.control is not None:
+        control_values = panel_values
+        panel_values = []
+        for panel in MODEL_PANELS:
+            values = []
+            for endpoint in ("end", "beginning"):
+                path = default_aligned_csv(args.input_dir, panel, endpoint)
+                shifts = load_valid_shifts(path, ENDPOINT_TO_DIRECTION[endpoint])
+                values_by_range = split_shift_values(shifts)
+                values.extend(values_by_range[label] for label, _, _ in BASELINE_HALVES)
+            panel_values.append(values)
+
+    stats_name = args.stats_name or f"{output_stem}_per_box_stats.csv"
     stats_path = DEFAULT_STATS_DIR / stats_name
     stats_path.parent.mkdir(parents=True, exist_ok=True)
     args.output_dir.mkdir(parents=True, exist_ok=True)
@@ -445,12 +491,13 @@ def main() -> None:
         panels=MODEL_PANELS,
         panel_values=panel_values,
         output_dir=args.output_dir,
-        output_stem=args.output_stem,
+        output_stem=output_stem,
         formats=args.formats,
         dpi=args.dpi,
         fig_width=args.fig_width,
         fig_height=args.fig_height,
         show_fliers=args.show_fliers,
+        control_values=control_values,
     )
 
 
