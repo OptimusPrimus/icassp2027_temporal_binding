@@ -1,13 +1,15 @@
 # On Temporal Binding in Large Audio-Language Models
 
+> [!NOTE]
+> **Updates on November 8, 2026:**
+>
+> We thank the reviewers for their feedback and we have made the following changes in this repository:
+>
+> - Added baseline results to Figure 2 to indicate the random baseline performance for position decoding (experiment 3.2); the updated figure can be found [here](experiments/experiment_32_decode_coarse_position/plots/paper/event_midpoint_all_classes_mae_all_models_three_estimators_wide.png).
+> - Added control steering experiments and corresponding results to Figure 4 and 5; detailed descriptions and the resulting updated figures can be found in the README files of [experiments 5.2](experiments/experiment_52_intervention/README.md) and [experiment 5.3.](experiments/experiment_53_sed_intervention/README.md).
+
 This repository contains code, experiment scripts, saved outputs,
 plots, run configurations and additional visualization for our ICASSP 2027 submission ["On Termporal Binding in Large Audio-Language Models"](https://arxiv.org/pdf/2609.34806).
-
-**Updates on November 8, 2026:**
-We thank the reviewers for their feedback and we have made the following changes in this repository:
-- Added baseline results to Figure 2 to indicate the random baseline performance for position decoding (experiment 3.2); the updated figure can be found [here](experiments/experiment_32_decode_coarse_position/plots/paper/event_midpoint_all_classes_mae_all_models_three_estimators_wide.png).
-- Added control steering experiments and corresponding results to Figure 4 and 5; detailed descriptions and the resulting updated figures can be found in the README files of [experiments 5.2](experiments/experiment_52_intervention/README.md) and [experiment 5.3.](experiments/experiment_53_sed_intervention/README.md).
-
 
 ## Experiments
 
