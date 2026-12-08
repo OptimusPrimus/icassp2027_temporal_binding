@@ -4,6 +4,7 @@ This experiment captures decoder activations for yes/no event-presence prompts
 on fixed-length 30 second synthetic recordings with two ESC-50 events and trains predictors
 to decode the event's temporal position.
 
+<img src="plots/paper/event_midpoint_all_classes_mae_all_models_three_estimators_wide.png">
 
 ## Data
 

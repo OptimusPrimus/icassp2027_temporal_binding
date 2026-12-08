@@ -4,6 +4,8 @@ This experiment builds 10-second SyntheticSED examples with two ESC-50 foregroun
 It then swaps residual stream activation of a forward pass on the original audio with a forward pass on the audio with swapped events. 
 The experiment measures how much the model's next-token prediction for `" before"` and `" after"` changes as a result of the intervention.
 
+<img src="plots/paper/belief_shift_all_models_audio_text_events_control_part11_lines_wide.png">
+
 The dataset construction lives in `synthetic_ordering_dataset.py`.
 
 The swap-token activation replacement logic lives in `swap_tokens_intervention.py`.

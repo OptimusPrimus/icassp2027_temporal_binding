@@ -1,7 +1,9 @@
 # Experiment 41: Temporal IDs
 
 This experiment captures decoder activations for yes/no event-presence prompts
-on fixed-length 30 second one-event synthetic ESC-50 recordings.
+on fixed-length 30 second one-event synthetic ESC-50 recordings and extracts temporal IDs from the hidden states of the `query_event` token. It analyzes the temporal IDs with PCA and linear/quadratic/peak piecewise-linear fits.
+
+<img src="plots/paper/temporal_id_pca_afnext16_moss18_qwen24_one_column.png">
 
 ## Data
 
