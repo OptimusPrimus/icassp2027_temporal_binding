@@ -23,6 +23,7 @@ EXPERIMENT_DIR = Path(__file__).resolve().parent
 DEFAULT_INPUT_DIR = EXPERIMENT_DIR / "outputs" / "aligned"
 DEFAULT_OUTPUT_DIR = EXPERIMENT_DIR / "plots" / "paper"
 DEFAULT_STATS_DIR = EXPERIMENT_DIR / "outputs" / "paper"
+DEFAULT_OUTPUT_STEM = "intervention_probability_shift_boxplots_three_models"
 
 
 @dataclass(frozen=True)
@@ -122,9 +123,14 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--input-dir", type=Path, default=DEFAULT_INPUT_DIR)
     parser.add_argument("--output-dir", type=Path, default=DEFAULT_OUTPUT_DIR)
     parser.add_argument(
-        "--output-stem",
-        default="intervention_probability_shift_boxplots_three_models",
+        "--control",
+        type=int,
+        nargs="?",
+        const=0,
+        metavar="SEED",
+        help="Include random-direction control results. Omit SEED to use seed 0.",
     )
+    parser.add_argument("--output-stem", help="Override the default figure and stats stem.")
     parser.add_argument(
         "--formats",
         nargs="+",
@@ -160,11 +166,13 @@ def parse_args() -> argparse.Namespace:
     return parser.parse_args()
 
 
-def default_aligned_csv(input_dir: Path, panel: ModelPanel, intervention_key: str) -> Path:
+def default_aligned_csv(
+    input_dir: Path, panel: ModelPanel, intervention_key: str, suffix: str = ""
+) -> Path:
     filename = (
         f"{panel.filename_prefix}_real_desed_prediction_all_max5.5s_n1000"
         f"_single_event_relative_temporal_move_layer{panel.layer}_alpha{panel.alpha_label}"
-        f"_{intervention_key}_aligned.csv"
+        f"_{intervention_key}_aligned{suffix}.csv"
     )
     return input_dir / panel.model_slug / filename
 
@@ -174,11 +182,12 @@ def aligned_csv_for(
     args: argparse.Namespace,
     overrides: dict[str, Path],
     intervention: InterventionSpec,
+    suffix: str,
 ) -> Path:
     path = overrides.get(f"{panel.key}:{intervention.key}")
     if path is None and intervention.key == "query_to_end":
         path = overrides.get(panel.key)
-    path = path or default_aligned_csv(args.input_dir, panel, intervention.key)
+    path = path or default_aligned_csv(args.input_dir, panel, intervention.key, suffix)
     if not path.exists():
         raise FileNotFoundError(
             f"No aligned CSV found for {panel.label}: {path}. "
@@ -354,13 +363,16 @@ def set_paper_style() -> None:
     )
 
 
-def probability_shift_ylim(panel_values: list[list[np.ndarray]]) -> tuple[float, float]:
+def probability_shift_ylim(
+    panel_values: list[list[np.ndarray]], control: bool = False
+) -> tuple[float, float]:
     values = np.concatenate(
         [array for panel_data in panel_values for array in panel_data if len(array) > 0]
     )
     upper = float(np.nanmax(values))
     upper = max(0.05, upper * 1.08)
-    return -0.1, upper
+    lower = min(-0.1, float(np.nanmin(values)) * 1.08) if control else -0.1
+    return lower, upper
 
 
 def plot_panels(
@@ -373,6 +385,7 @@ def plot_panels(
     fig_width: float,
     fig_height: float,
     show_fliers: bool,
+    control_values: list[list[np.ndarray]] | None = None,
 ) -> None:
     set_paper_style()
     fig, axes = plt.subplots(
@@ -383,21 +396,35 @@ def plot_panels(
         constrained_layout=True,
     )
     axes = np.atleast_1d(axes)
-    y_min, y_max = probability_shift_ylim(panel_values)
+    control = control_values is not None
+    y_min, y_max = probability_shift_ylim(panel_values + (control_values or []), control)
 
+    positions = [1, 2, 4, 5]
     labels = ["B", "A", "B", "A"]
     colors = ["#60a5fa", "#60a5fa", "#f59e0b", "#f59e0b"]
     edge_colors = ["#1d4ed8", "#1d4ed8", "#b45309", "#b45309"]
+    box_positions = positions
+    box_width = 0.58
+    if control:
+        positions = [0.8, 2.2, 3.8, 5.2]
+        box_positions = [position - 0.18 for position in positions] + [
+            position + 0.18 for position in positions
+        ]
+        box_width = 0.34
+        colors += ["#b0b0b0"] * len(positions)
+        edge_colors += ["#666666"] * len(positions)
 
-    for ax, panel, data in zip(axes, panels, panel_values):
+    for index, (ax, panel, data) in enumerate(zip(axes, panels, panel_values)):
+        if control_values is not None:
+            data = data + control_values[index]
         box = ax.boxplot(
             data,
-            positions=[1, 2, 4, 5],
-            widths=0.58,
+            positions=box_positions,
+            widths=box_width,
             patch_artist=True,
             showmeans=True,
             showfliers=show_fliers,
-            tick_labels=labels,
+            manage_ticks=False,
             medianprops={"color": "#111111", "linewidth": 0.75},
             whiskerprops={"color": "#334155", "linewidth": 0.6},
             capprops={"color": "#334155", "linewidth": 0.6},
@@ -429,6 +456,7 @@ def plot_panels(
         ax.axhline(0.0, color="#111111", linewidth=0.6, linestyle="--", zorder=0)
         ax.axvline(3.0, color="#94a3b8", linewidth=0.45, alpha=0.65, zorder=0)
         ax.set_title(f"{panel.label} L{panel.layer}", pad=2.0)
+        ax.set_xticks(positions, labels)
         ax.set_xlim(0.3, 5.7)
         ax.set_ylim(y_min, y_max)
         ax.grid(axis="y", linewidth=0.25, alpha=0.25)
@@ -460,6 +488,10 @@ def plot_panels(
 
 def main() -> None:
     args = parse_args()
+    suffix = ""
+    if args.control is not None:
+        suffix = "_control" if args.control == 0 else f"_seed{args.control}_control"
+    output_stem = args.output_stem if args.output_stem is not None else DEFAULT_OUTPUT_STEM + suffix
     overrides = parse_keyed_paths(args.input_csv)
     valid_override_keys = {panel.key for panel in MODEL_PANELS} | {
         f"{panel.key}:{intervention.key}"
@@ -472,7 +504,7 @@ def main() -> None:
 
     csv_paths = [
         {
-            intervention.key: aligned_csv_for(panel, args, overrides, intervention)
+            intervention.key: aligned_csv_for(panel, args, overrides, intervention, suffix)
             for intervention in INTERVENTIONS
         }
         for panel in MODEL_PANELS
@@ -492,7 +524,7 @@ def main() -> None:
                 )
             )
     stats_rows.extend(aggregate_flip_stats(stats_rows))
-    stats_path = args.stats_csv or DEFAULT_STATS_DIR / f"{args.output_stem}_flip_stats.csv"
+    stats_path = args.stats_csv or DEFAULT_STATS_DIR / f"{output_stem}_flip_stats.csv"
     stats_path.parent.mkdir(parents=True, exist_ok=True)
     pd.DataFrame(stats_rows).to_csv(stats_path, index=False)
 
@@ -541,16 +573,28 @@ def main() -> None:
                 )
     print(f"Wrote {stats_path}")
 
+    control_values = None
+    if args.control is not None:
+        control_values = panel_values
+        panel_values = [
+            load_panel_data({
+                intervention.key: aligned_csv_for(panel, args, {}, intervention, "")
+                for intervention in INTERVENTIONS
+            })
+            for panel in MODEL_PANELS
+        ]
+
     plot_panels(
         panels=MODEL_PANELS,
         panel_values=panel_values,
         output_dir=args.output_dir,
-        output_stem=args.output_stem,
+        output_stem=output_stem,
         formats=args.formats,
         dpi=args.dpi,
         fig_width=args.fig_width,
         fig_height=args.fig_height,
         show_fliers=args.show_fliers,
+        control_values=control_values,
     )
 
 
