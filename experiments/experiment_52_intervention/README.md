@@ -15,7 +15,7 @@ python experiments/experiment_52_intervention/run_before_after_intervention.py \
 
 <img src="plots/paper/intervention_probability_shift_boxplots_three_models_control.png">
 
-**Update:** The grey box plots show the control group.
+**Update:** The gray box plots (the ones right of the colored bars) show the control group.
 
 *x-axis*: Blue bars correspond to forward steering of the query event. Orange bars to backward steering of the query event. Before (B) and After (A) denote groups which were predicted as before/after prior to the steering intervention.
 
